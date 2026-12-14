@@ -1,0 +1,354 @@
+(function(){
+var BASE=(document.currentScript&&document.currentScript.src)?document.currentScript.src.replace(/[^\/]*$/,''):'';
+var VER='0.3.0';
+if(window.__MAH){if(window.__MAH.ver===VER){window.__MAH.toggle();return;}try{if(window.__MAH.destroy)window.__MAH.destroy();}catch(e){}var ob=document.getElementById('mah');if(ob)ob.remove();var os=document.getElementById('mah-style');if(os)os.remove();window.__MAH=null;}
+var SEL={
+card:'li.vehicle-item',
+title:'.card-header h2.heading',
+locBox:'.location-container',
+loc:'.location-container .location',
+watch:'.js-add-to-watchlist[data-itemid]',
+view:'.auction-view a',
+grade:'.vehicle-grading-web a[data-original-title], .vehicle-grading-web a[title]',
+odo:'.details .odometer .value',
+colour:'.details .colour .value',
+trans:'.details .transmission .value',
+engine:'.details .engine .value',
+body:'.details .bodydesc .value',
+fuel:'.details .fuel .value',
+bid:'.RC-searchResultsListContent-bidDetails',
+status:'.event-status .status',
+cr:'a.condition-report-new',
+count:'.results-per-page .showing .count',
+pages:'.pagination2 a.searchResultLink'
+};
+var MAKES=['Land Rover','Alfa Romeo','Great Wall','Aston Martin','Rolls-Royce','Mercedes-Benz','Mercedes-AMG','Range Rover','Mini','LDV','Ssangyong','Haval','Isuzu Ute','Fiat Professional'];
+var STATES={victoria:'VIC','new south wales':'NSW',queensland:'QLD','south australia':'SA','western australia':'WA',tasmania:'TAS','northern territory':'NT','australian capital territory':'ACT'};
+var st={cars:[],logs:[],tab:'cars',sortKey:'lot',sortDir:1,loading:false,total:0,health:[]};
+function log(m,lvl){var t=new Date().toLocaleTimeString('en-AU');st.logs.push({t:t,m:String(m),l:lvl||'info'});if(st.logs.length>300)st.logs.shift();if(st.tab==='log')render();}
+function txt(el,s){try{var n=s?el.querySelector(s):el;return n?n.textContent.replace(/\s+/g,' ').trim():'';}catch(e){log('selector error '+s+': '+e.message,'err');return '';}}
+function num(s){var m=String(s||'').replace(/,/g,'').match(/\d+(\.\d+)?/);return m?parseFloat(m[0]):null;}
+var MODELS=['Range Rover Velar','Range Rover Evoque','Range Rover Sport','Range Rover','Discovery Sport','Grand Cherokee','Grand Vitara','Grand C4 Picasso','Santa Fe','Pajero Sport','X Type','V Class','Land Cruiser','Grand Scenic','Grand Voyager'];
+function splitTitle(t){
+var r={year:null,make:'',model:'',variant:''};
+var m=t.match(/^(\d{4})\s+(.*)$/);if(!m){r.variant=t;return r;}
+r.year=+m[1];var rest=m[2],make='';
+for(var i=0;i<MAKES.length;i++){if(rest.toLowerCase().indexOf(MAKES[i].toLowerCase()+' ')===0){make=MAKES[i];break;}}
+var parts=rest.split(' ');
+if(!make){make=parts[0];rest=parts.slice(1).join(' ');}else{rest=rest.slice(make.length).trim();}
+r.make=make;var model='';
+for(var j=0;j<MODELS.length;j++){var lm=MODELS[j].toLowerCase(),lr=rest.toLowerCase();if(lr===lm||lr.indexOf(lm+' ')===0){model=rest.slice(0,MODELS[j].length);break;}}
+parts=rest.split(' ');
+if(!model){model=parts[0]||'';if(parts[1]&&/^series$/i.test(parts[1]))model=parts[0]+' Series';}
+r.model=model;r.variant=rest.slice(model.length).trim();return r;
+}
+function normFuel(f){if(/diesel/i.test(f))return 'Diesel';if(/hybrid/i.test(f))return 'Hybrid';if(/electric/i.test(f))return 'Electric';if(/lpg/i.test(f))return 'LPG';if(/petrol|ulp|unleaded/i.test(f))return 'Petrol';return f;}
+function transType(t){if(/cvt/i.test(t))return 'CVT';if(/dsg|dual|dua\b|dct|s-?tronic|semi/i.test(t))return 'Dual clutch/semi';if(/manual/i.test(t))return 'Manual';return 'Auto';}
+function parseCard(el){
+var c={};
+var w=el.querySelector(SEL.watch);
+c.itemId=w?w.getAttribute('data-itemid'):'';
+c.title=(w&&w.getAttribute('data-title'))||txt(el,SEL.title);
+var t=splitTitle(c.title);c.year=t.year;c.make=t.make;c.model=t.model;c.variant=t.variant;
+var lb=txt(el,SEL.locBox);var lm=lb.match(/Lot\s*([\w-]+)/i);c.lot=lm?lm[1]:'';
+var le=el.querySelector(SEL.loc);var ls=le&&le.querySelector('span');var loc=txt(ls||le).replace(/^Item Location:?\s*/i,'');c.location=loc;
+var low=loc.toLowerCase();c.state='';for(var k in STATES){if(low.indexOf(k)>-1){c.state=STATES[k];break;}}
+var g=el.querySelector(SEL.grade);c.grade='';
+if(g){var gt=(g.getAttribute('data-original-title')||g.getAttribute('title')||'')+' '+g.textContent;var gm=gt.match(/Grade\s*([1-5uU])\b/i)||String(g.className).match(/value([1-5u])\b/i);c.grade=gm?gm[1].toUpperCase():'';}
+var o=txt(el,SEL.odo);c.km=/km/i.test(o)?num(o):null;c.kmText=o;
+c.colour=txt(el,SEL.colour);c.trans=txt(el,SEL.trans);c.engine=txt(el,SEL.engine);c.body=txt(el,SEL.body);c.fuelRaw=txt(el,SEL.fuel);c.fuel=normFuel(c.fuelRaw);c.txType=transType(c.trans);
+var b=txt(el,SEL.bid);c.bidText=b;var bm=b.match(/\$\s*([\d,]+)/);c.bid=bm?num(bm[1]):null;
+c.status=txt(el,SEL.status);
+var v=el.querySelector(SEL.view);c.url=v?v.href:'';
+
+c.damage='';c.vin='';if(!c.lot||!c.grade){c.raw=el.outerHTML.replace(/<svg[\s\S]*?<\/svg>/g,'').replace(/<img[^>]*>/g,'').replace(/\s+/g,' ').slice(0,9000);}
+c.el=el;
+return c;
+}
+function scan(root,quiet){
+var els=(root||document).querySelectorAll(SEL.card);var out=[];
+for(var i=0;i<els.length;i++){try{out.push(parseCard(els[i]));}catch(e){log('parse fail card '+i+': '+e.message,'err');}}
+if(!quiet)log('scanned '+out.length+' cards');
+return out;
+}
+function health(cars){
+var keys=['title','lot','location','grade','km','trans','fuel','body','colour','engine','url','itemId'];
+var res=[];var n=cars.length;
+keys.forEach(function(k){var ok=cars.filter(function(c){return c[k]!==''&&c[k]!==null&&c[k]!==undefined;}).length;res.push({k:k,ok:ok,n:n,pct:n?Math.round(ok*100/n):0});});
+var cnt=document.querySelectorAll(SEL.count);var tot=cnt.length?num(cnt[cnt.length-1].textContent):0;
+st.total=tot||0;
+res.push({k:'cards on page vs listed total',ok:document.querySelectorAll(SEL.card).length,n:tot,pct:tot?100:0,note:true});
+return res;
+}
+
+var DEF={transport:0,recon:800,rwc:250,rego:0,transfer:47.5,targetFlat:2000,targetPct:0,dealerGst:0,kmBand:30000,yearBand:1,minComps:3,compsUrl:'',greenMin:65,amberMin:40};
+function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
+function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){log('storage failed: '+e.message,'warn');}}
+st.set=Object.assign({},DEF,lsGet('mah_set',{}));
+st.manual=lsGet('mah_manual',{});st.rwcOk=lsGet('mah_rwc',{});
+st.compsText=lsGet('mah_comps','');st.comps=[];st.compsMsg='';
+function buyerFee(h){var f=h<=2000?525:650+h*0.018;return st.set.dealerGst?f*10/11:f;}
+function duty(h){var r=h<=80809?8.4:h<=100000?10.4:h<=150000?14:18;return Math.ceil(h/200)*r;}
+function totalCost(h,fixed){return h+buyerFee(h)+duty(h)+fixed;}
+function maxBidFor(resale,fixed){
+var target=st.set.targetFlat+st.set.targetPct/100*resale;var budget=resale-target;
+if(totalCost(0,fixed)>budget)return 0;
+var lo=0,hi=budget;for(var i=0;i<40;i++){var mid=(lo+hi)/2;if(totalCost(mid,fixed)<=budget)lo=mid;else hi=mid;}
+return Math.floor(lo/10)*10;
+}
+function normS(s){return String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');}
+function normModel(make,model){var m=normS(model),mk=normS(make);if(mk&&m.indexOf(mk)===0&&m.length>mk.length)m=m.slice(mk.length);return m;}
+function median(a){a=a.slice().sort(function(x,y){return x-y;});var n=a.length;return n?(n%2?a[(n-1)/2]:(a[n/2-1]+a[n/2])/2):null;}
+function parseCsv(t){var rows=[],row=[],f='',q=false;
+for(var i=0;i<t.length;i++){var ch=t[i];
+if(q){if(ch==='"'){if(t[i+1]==='"'){f+='"';i++;}else q=false;}else f+=ch;}
+else if(ch==='"')q=true;
+else if(ch===','){row.push(f);f='';}
+else if(ch==='\n'||ch==='\r'){if(ch==='\r'&&t[i+1]==='\n')i++;row.push(f);f='';if(row.length>1||row[0]!=='')rows.push(row);row=[];}
+else f+=ch;}
+row.push(f);if(row.length>1||row[0]!=='')rows.push(row);return rows;}
+function setComps(text){
+var rows=parseCsv(text);if(rows.length<2){st.compsMsg='No rows found';return;}
+var hd=rows[0].map(function(x){return x.trim().toLowerCase();});
+function ix(names){for(var i=0;i<names.length;i++){var j=hd.indexOf(names[i]);if(j>-1)return j;}return -1;}
+var im=ix(['make']),imo=ix(['model']),iy=ix(['year']),ik=ix(['km','odometer','kms']),ip=ix(['price','sold price','sold','amount']),it=ix(['type','kind']),id=ix(['date']);
+if(im<0||imo<0||ip<0){st.compsMsg='CSV needs make, model and price columns';return;}
+st.comps=rows.slice(1).map(function(r){var ty=(it>-1?r[it]:'')||'retail';
+return {make:normS(r[im]),model:normModel(r[im],r[imo]),year:iy>-1?num(r[iy]):null,km:ik>-1?num(r[ik]):null,price:num(r[ip]),type:ty.trim().toLowerCase(),date:id>-1?r[id]:''};
+}).filter(function(c){return c.price>0&&c.make&&c.model;});
+st.compsMsg=st.comps.length+' comps loaded';log(st.compsMsg);
+}
+function matchComps(c,yb,kb){
+var mk=normS(c.make),md=normModel(c.make,c.model);
+return st.comps.filter(function(x){if(x.make!==mk||x.model!==md)return false;
+if(c.year&&x.year&&Math.abs(x.year-c.year)>yb)return false;
+if(c.km!=null&&x.km!=null&&Math.abs(x.km-c.km)>kb)return false;return true;});
+}
+function valuate(c){
+var S=st.set,man=st.manual[c.itemId];
+var m=matchComps(c,S.yearBand,S.kmBand),wide=false;
+if(m.length<S.minComps){var m2=matchComps(c,S.yearBand+1,S.kmBand*1.7);if(m2.length>m.length){m=m2;wide=true;}}
+var by={retail:[],trade:[],hammer:[]};m.forEach(function(x){if(by[x.type])by[x.type].push(x.price);});
+c.retail=median(by.retail);c.trade=median(by.trade);c.hammerEst=median(by.hammer);c.n=m.length;
+c.conf=!m.length?'':(m.length>=5&&!wide)?'high':(m.length>=3)?'med':'low';
+c.resale=man>0?man:c.retail;if(man>0)c.conf='manual';
+var rwcCost=st.rwcOk[c.itemId]?0:S.rwc;
+c.fixed=S.transfer+S.transport+S.recon+rwcCost+S.rego;
+c.maxBid=c.resale>0?maxBidFor(c.resale,c.fixed):null;
+c.margin=(c.hammerEst>0&&c.resale>0)?Math.round(c.resale-totalCost(c.hammerEst,c.fixed)):null;
+c.entry=lookupModel(c);c.drive=c.entry?c.entry.drive:'';c.flags=flagsFor(c);c.score=scoreOf(c);
+}
+
+var DEFAULT_MODELS=[{"make": "BMW", "models": ["X3"], "yearFrom": 2011, "yearTo": 2017, "fuel": "Diesel", "engine": "2\\.0L", "drive": "Chain", "rel": null, "summary": "F25 xDrive20d (N47). The chain sits at the rear of the engine, so replacement is labour heavy.", "issues": ["Timing chain rattle on cold start is the warning sign", "Rear mounted chain makes repairs expensive", "Concerns centre on earlier N47 engines"], "cost": null, "src": ["https://www.carchecker.pro/reports/bmw_x3_f25_xdrive20d.html", "https://www.reddit.com/r/BMW/comments/1p8wrql/n47_timing_chain_issues/"]}, {"make": "Mazda", "models": ["3", "MAZDA3"], "yearFrom": 2013, "yearTo": 2018, "fuel": "Petrol", "engine": "2\\.[05]L", "drive": "Chain", "rel": null, "summary": "2.0 and 2.5 Skyactiv petrol. Timing chain, no belt.", "issues": ["Carbon build up on intake valves, often from 100,000 to 150,000 km", "Chain rattle on cold start that lasts too long suggests wear"], "cost": null, "src": ["https://www.carchecker.pro/reports/mazda_3_bm.html", "https://kicktyres.com/inspections/mazda/mazda3/skyactiv-g-2-0-2-5-timing-chain-rattle-on-cold-start"]}, {"make": "Hyundai", "models": ["Santa Fe"], "yearFrom": 2012, "yearTo": 2020, "fuel": "Diesel", "engine": "2\\.2L", "drive": "Chain", "rel": null, "summary": "2.2 CRDi R series diesel (D4HA or D4HB). Timing chain.", "issues": ["Chain and tensioner wear, with a rattle on cold start", "A skipped tooth can bend valves on this interference engine"], "cost": null, "src": ["https://enginezone.com.au/d4ha-d4hb-r-series-diesel-problems/"]}, {"make": "Kia", "models": ["Sorento"], "yearFrom": 2012, "yearTo": 2020, "fuel": "Diesel", "engine": "2\\.2L", "drive": "Chain", "rel": null, "summary": "2.2 CRDi R series diesel (D4HA or D4HB). Timing chain.", "issues": ["Chain and tensioner wear, with a rattle on cold start", "A skipped tooth can bend valves on this interference engine"], "cost": null, "src": ["https://enginezone.com.au/d4ha-d4hb-r-series-diesel-problems/"]}];
+st.models=DEFAULT_MODELS;st.f={q:'',make:'',minScore:0,maxKm:0,grade:'',bidOnly:0};
+var EURO=['bmw','audi','mercedesbenz','landrover','jaguar','volkswagen','mini','volvo','alfaromeo','peugeot','citroen','renault','skoda','porsche'];
+function loadModels(){if(!BASE){log('no script URL, using built in models','warn');return;}
+fetch(BASE+'data/models.json?'+Date.now()).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(j){st.models=j.entries||j;log('models loaded: '+st.models.length+' entries');render();}).catch(function(e){log('models fetch failed ('+e.message+'), using built in','warn');});}
+function lookupModel(c){var mk=normS(c.make),md=normModel(c.make,c.model);
+for(var i=0;i<st.models.length;i++){var e=st.models[i];if(normS(e.make)!==mk)continue;
+if(!e.models.some(function(m){return normModel(e.make,m)===md;}))continue;
+if(e.yearFrom&&c.year&&c.year<e.yearFrom)continue;if(e.yearTo&&c.year&&c.year>e.yearTo)continue;
+if(e.fuel&&e.fuel!==c.fuel)continue;
+if(e.engine&&!new RegExp(e.engine,'i').test(c.engine||''))continue;
+return e;}return null;}
+function flagsFor(c){var f=[];var yr=new Date().getFullYear();
+if(c.txType==='Dual clutch/semi')f.push({t:'Dual clutch or semi auto: ask for clutch and mechatronic history',s:2});
+if(c.txType==='CVT')f.push({t:'CVT: check for shudder and a service record',s:1});
+if(c.km>300000)f.push({t:'Over 300,000 km',s:2});else if(c.km>200000)f.push({t:'Over 200,000 km',s:1});
+if(c.year&&yr-c.year>=15)f.push({t:'Over 15 years old',s:1});
+if(c.grade==='4'||c.grade==='5')f.push({t:'Poor visual grade ('+c.grade+')',s:1});
+if(c.grade==='U')f.push({t:'Ungraded: inspect in person',s:0});
+if(EURO.indexOf(normS(c.make))>-1)f.push({t:'European make: parts and labour run high',s:1});
+if(c.fuel==='Diesel'&&c.km>150000)f.push({t:'High km diesel: check DPF and EGR',s:1});
+if(c.entry){c.entry.issues.forEach(function(x){f.push({t:'Known: '+x,s:1});});}
+return f;}
+function scoreOf(c){
+if(c.margin==null||!(c.resale>0))return null;
+var tgt=Math.max(st.set.targetFlat+st.set.targetPct/100*c.resale,1);
+var base=Math.max(0,Math.min(100,100*c.margin/(2*tgt)));
+var pen=Math.min(30,c.flags.reduce(function(a,x){return a+x.s*4;},0));
+var rel=c.entry&&c.entry.rel?(c.entry.rel-3)*5:0;
+return Math.max(0,Math.min(100,Math.round(base-pen+rel)));}
+function pillCls(s){return s==null?'mah-n':s>=st.set.greenMin?'mah-g':s>=st.set.amberMin?'mah-a':'mah-r';}
+function passF(c){var f=st.f;
+if(f.q&&(c.title+' '+c.lot).toLowerCase().indexOf(f.q.toLowerCase())<0)return false;
+if(f.make&&c.make!==f.make)return false;
+if(f.minScore&&!(c.score>=f.minScore))return false;
+if(f.maxKm&&!(c.km!=null&&c.km<=f.maxKm))return false;
+if(f.grade==='1-3'&&!/^[123]$/.test(c.grade))return false;
+if(f.grade==='U'&&c.grade!=='U')return false;
+if(f.bidOnly&&!(c.maxBid>0))return false;
+return true;}
+function filtered(){return st.cars.filter(passF);}
+function filterHtml(){var f=st.f,makes={};st.cars.forEach(function(c){if(c.make)makes[c.make]=1;});
+function opt(v,l,cur){return '<option value="'+v+'"'+(String(cur)===String(v)?' selected':'')+'>'+l+'</option>';}
+var h='<div style="margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap;align-items:center">';
+h+='<input data-f="q" placeholder="Search" value="'+esc(f.q)+'" style="width:110px">';
+h+='<select data-f="make">'+opt('','All makes',f.make)+Object.keys(makes).sort().map(function(m){return opt(esc(m),esc(m),f.make);}).join('')+'</select>';
+h+='<select data-f="minScore">'+opt(0,'Any score',f.minScore)+opt(st.set.amberMin,'Amber or better',f.minScore)+opt(st.set.greenMin,'Green only',f.minScore)+'</select>';
+h+='<input data-f="maxKm" placeholder="Max km" value="'+(f.maxKm||'')+'" style="width:80px">';
+h+='<select data-f="grade">'+opt('','Any grade',f.grade)+opt('1-3','Grade 1 to 3',f.grade)+opt('U','Ungraded',f.grade)+'</select>';
+h+='<label><input type="checkbox" data-f="bidOnly"'+(f.bidOnly?' checked':'')+'> Has max bid</label><span class="mut">'+filtered().length+' of '+st.cars.length+' shown</span></div>';
+return h;}
+function badgeHtml(c){
+var h='<span class="mah-pill '+pillCls(c.score)+'">'+(c.score==null?'n/a':c.score)+'</span> ';
+if(c.resale>0){h+='<b>Max bid '+(c.maxBid>0?money(c.maxBid):'no bid')+'</b> | Resale '+money(c.resale)+(c.conf?' ('+esc(c.conf)+')':'');if(c.hammerEst>0)h+=' | Est hammer '+money(c.hammerEst)+' | Margin '+money(c.margin);}
+else h+='<b>No resale value yet.</b> Load comps or type a resale in the panel.';
+if(c.drive)h+=' | Timing: '+esc(c.drive);
+if(c.flags.length){h+='<details><summary>Checks ('+c.flags.length+')</summary><ul style="margin:4px 0 0 16px;padding:0">'+c.flags.map(function(x){return '<li>'+esc(x.t)+'</li>';}).join('')+'</ul>';
+if(c.entry&&c.entry.src&&c.entry.src.length)h+='<div>Sources: '+c.entry.src.map(function(u,i){return '<a href="'+esc(u)+'" target="_blank" rel="noopener">'+(i+1)+'</a>';}).join(' ')+'</div>';h+='</details>';}
+return h;}
+function injectBadges(){st.cars.forEach(function(c){var el=c.el;if(!el||!document.contains(el))return;
+var b=el.querySelector('.mah-badge');
+if(!b){b=document.createElement('div');b.className='mah-badge';var an=el.querySelector('.card-content')||el.querySelector('.vehicle-full-details');if(an&&an.parentNode)an.parentNode.insertBefore(b,an);else el.appendChild(b);}
+var html=badgeHtml(c);if(b.getAttribute('data-h')!==html){b.setAttribute('data-h',html);b.innerHTML=html;}});}
+function exportModels(){var m={};st.cars.forEach(function(c){var k=[c.make,c.model,c.engine,c.fuel].join('|');if(!m[k])m[k]={make:c.make,model:c.model,engine:c.engine,fuel:c.fuel,yearMin:c.year,yearMax:c.year,count:0,variants:[]};var x=m[k];x.count++;if(c.year<x.yearMin)x.yearMin=c.year;if(c.year>x.yearMax)x.yearMax=c.year;if(x.variants.indexOf(c.variant)<0&&x.variants.length<6)x.variants.push(c.variant);});
+var out=JSON.stringify(Object.keys(m).map(function(k){return m[k];}),null,1);
+var ta=document.createElement('textarea');ta.value=out;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();log('copied '+Object.keys(m).length+' unique models to clipboard');}
+
+function valueAll(){st.cars.forEach(function(c){try{valuate(c);}catch(e){log('valuate fail '+c.title+': '+e.message,'err');}});}
+function money(v){return v==null||isNaN(v)?'':'$'+Math.round(v).toLocaleString('en-AU');}
+function cellHtml(c,k){
+var v=c[k];
+if(k==='resale')return '<td><input data-resale="'+esc(c.itemId)+'" value="'+(c.resale?Math.round(c.resale):'')+'" style="width:72px"> <span class="mut">'+esc(c.conf?c.conf+(c.n&&c.conf!=='manual'?' n'+c.n:''):'')+'</span></td>';
+if(k==='rwc')return '<td><input type="checkbox" data-rwc="'+esc(c.itemId)+'"'+(st.rwcOk[c.itemId]?' checked':'')+'></td>';
+if(k==='maxBid')return '<td class="'+(c.maxBid>0?'ok':'err')+'"><b>'+(c.maxBid==null?'':c.maxBid>0?money(c.maxBid):'no bid')+'</b></td>';
+if(k==='hammerEst')return '<td>'+money(v)+'</td>';
+if(k==='margin')return '<td class="'+(v==null?'':v>=st.set.targetFlat?'ok':v>0?'warn':'err')+'">'+money(v)+'</td>';
+if(k==='score')return '<td title="'+esc(c.flags.map(function(x){return x.t;}).join('; '))+'"><span class="mah-pill '+pillCls(v)+'">'+(v==null?'n/a':v)+'</span></td>';
+if(k==='drive')return '<td title="'+esc(c.entry?c.entry.summary:'')+'">'+esc(v)+'</td>';
+if(k==='km'&&v!=null)v=v.toLocaleString('en-AU');
+return '<td title="'+esc(c.title)+'">'+esc(v)+'</td>';
+}
+function settingsHtml(){
+var S=st.set;
+var F=[['transport','Transport per car ($, 0 if you collect)'],['recon','Reconditioning default ($)'],['rwc','Roadworthy cost if car has none ($)'],['rego','Registration top up ($)'],['transfer','VicRoads transfer fee ($)'],['targetFlat','Target profit, flat ($)'],['targetPct','Target profit, % of resale'],['kmBand','Comps km band (+/-)'],['yearBand','Comps year band (+/-)'],['minComps','Min comps before widening'],['greenMin','Green badge from score'],['amberMin','Amber badge from score']];
+var h='<table><tbody>';
+F.forEach(function(f){h+='<tr><td>'+f[1]+'</td><td><input data-s="'+f[0]+'" value="'+esc(S[f[0]])+'" style="width:110px"></td></tr>';});
+h+='<tr><td>Dealer (claim GST credit on buyer fee)</td><td><input type="checkbox" data-s="dealerGst"'+(S.dealerGst?' checked':'')+'></td></tr></tbody></table>';
+h+='<p class="mut">Buyer fee: $525 up to $2,000, then $650 + 1.8%. Duty: $8.40 per $200 (rounded up) to $80,809, higher bands above, charged on the hammer price. Transfer fee default is $47.50.</p>';
+h+='<p><b>Comparable sales CSV</b> <span class="mut">(columns: make, model, year, km, price, type = retail / trade / hammer, date)</span></p>';
+h+='<p><input id="mah-curl" placeholder="Published Google Sheet CSV URL" value="'+esc(S.compsUrl)+'" style="width:70%"> <button id="mah-lc">Load URL</button></p>';
+h+='<p><textarea id="mah-paste" rows="4" style="width:96%" placeholder="Or paste CSV text here"></textarea><br><button id="mah-up">Use pasted CSV</button> <span class="'+(st.comps.length?'ok':'warn')+'">'+esc(st.compsMsg||'No comps loaded')+'</span></p>';
+return h;
+}
+
+function refresh(){
+var onPage=scan(document);
+var extra=st.cars.filter(function(c){return !c.el||!document.contains(c.el);});
+var seen={};onPage.forEach(function(c){seen[c.itemId]=1;});
+extra=extra.filter(function(c){return !seen[c.itemId];});
+st.cars=onPage.concat(extra);st.health=health(onPage);render();
+}
+var css='#mah{position:fixed;top:12px;right:12px;width:1020px;max-width:96vw;max-height:80vh;background:#12151c;color:#d7dce6;font:12px/1.4 system-ui,Segoe UI,Arial,sans-serif;border:1px solid #2b3345;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.5);z-index:2147483647;display:flex;flex-direction:column}'+
+'#mah *{box-sizing:border-box}#mah .h{padding:8px 10px;background:#1b2130;border-radius:8px 8px 0 0;cursor:move;display:flex;align-items:center;gap:8px;user-select:none}'+
+'#mah .h b{flex:1;color:#7cc4ff}#mah button{background:#263047;color:#d7dce6;border:1px solid #36415c;border-radius:4px;padding:3px 8px;cursor:pointer;font:inherit}#mah button:hover{background:#30405f}'+
+'#mah .tabs{display:flex;gap:4px;padding:6px 8px;border-bottom:1px solid #2b3345;flex-wrap:wrap;align-items:center}#mah .tabs button.on{background:#3b82f6;border-color:#3b82f6;color:#fff}'+
+'#mah .body{overflow:auto;padding:6px 8px;flex:1}#mah table{width:100%;border-collapse:collapse}#mah th{position:sticky;top:0;background:#1b2130;text-align:left;padding:4px 6px;cursor:pointer;white-space:nowrap}'+
+'#mah td{padding:3px 6px;border-bottom:1px solid #222a3b;white-space:nowrap;max-width:220px;overflow:hidden;text-overflow:ellipsis}#mah tr.r:hover td{background:#1d2535;cursor:pointer}'+
+'#mah .ok{color:#4ade80}#mah .warn{color:#fbbf24}#mah .err{color:#f87171}#mah .mut{color:#8b95aa}#mah .sp{flex:1}'+
+'#mah input,#mah select,#mah textarea{background:#0e1118;color:#d7dce6;border:1px solid #36415c;border-radius:4px;padding:2px 4px;font:inherit}'+
+'.mah-badge{margin:6px 0;padding:6px 8px;background:#12151c;color:#d7dce6;border:1px solid #2b3345;border-radius:6px;font:12px/1.5 system-ui,Arial,sans-serif}.mah-badge a{color:#7cc4ff}.mah-pill{display:inline-block;min-width:34px;text-align:center;padding:1px 8px;border-radius:10px;font-weight:700;color:#0b0e14}.mah-g{background:#4ade80}.mah-a{background:#fbbf24}.mah-r{background:#f87171}.mah-n{background:#8b95aa}'+
+'.mah-hl{outline:3px solid #3b82f6 !important;outline-offset:2px}';
+var styleEl=document.createElement('style');styleEl.id='mah-style';styleEl.textContent=css;document.head.appendChild(styleEl);
+var box=document.createElement('div');box.id='mah';document.body.appendChild(box);
+var COLS=[['lot','Lot'],['year','Year'],['make','Make'],['model','Model'],['variant','Variant'],['km','KM'],['txType','Tx'],['drive','Timing'],['grade','Gr'],['rwc','RWC'],['resale','Resale'],['hammerEst','Est hammer'],['maxBid','Max bid'],['margin','Margin'],['score','Score']];
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+function sorted(){
+var k=st.sortKey,d=st.sortDir;
+return filtered().sort(function(a,b){var x=a[k],y=b[k];if(k==='lot'){x=parseFloat(x);y=parseFloat(y);if(isNaN(x))x=null;if(isNaN(y))y=null;}
+if(x===null||x===''||x===undefined)return 1;if(y===null||y===''||y===undefined)return -1;
+if(typeof x==='number'&&typeof y==='number')return (x-y)*d;return String(x).localeCompare(String(y))*d;});
+}
+function render(){valueAll();try{injectBadges();}catch(e){log('badge fail: '+e.message,'err');}
+var collapsed=box.getAttribute('data-c')==='1';
+var h='<div class="h" id="mah-h"><b>Auction Intel v'+VER+' <span class="mut">('+st.cars.length+(st.total?' of '+st.total:'')+' cars)</span></b><button id="mah-c">'+(collapsed?'+':'&minus;')+'</button><button id="mah-x">&times;</button></div>';
+if(!collapsed){
+h+='<div class="tabs">';
+[['cars','Cars'],['settings','Settings'],['health','Selector health'],['log','Debug log']].forEach(function(t){h+='<button data-tab="'+t[0]+'" class="'+(st.tab===t[0]?'on':'')+'">'+t[1]+'</button>';});
+h+='<span class="sp"></span><button id="mah-rescan">Rescan</button><button id="mah-all">'+(st.loading?'Loading...':'Load all pages')+'</button><button id="mah-mod">Export models</button><button id="mah-csv">CSV</button></div><div class="body">';
+if(st.tab==='cars'){h+=filterHtml();
+h+='<table><thead><tr>';COLS.forEach(function(c){h+='<th data-k="'+c[0]+'">'+c[1]+(st.sortKey===c[0]?(st.sortDir>0?' ▲':' ▼'):'')+'</th>';});h+='</tr></thead><tbody>';
+sorted().forEach(function(c){h+='<tr class="r" data-id="'+esc(c.itemId)+'">';COLS.forEach(function(k){h+=cellHtml(c,k[0]);});h+='</tr>';});
+h+='</tbody></table>';
+}else if(st.tab==='settings'){h+=settingsHtml();}else if(st.tab==='health'){
+h+='<table><thead><tr><th>Field</th><th>Found</th><th>Status</th></tr></thead><tbody>';
+st.health.forEach(function(r){var cls=r.note?(r.ok&&r.n&&r.ok<=r.n?'ok':'warn'):(r.pct>=95?'ok':r.pct>=60?'warn':'err');h+='<tr><td>'+esc(r.k)+'</td><td>'+r.ok+' / '+r.n+'</td><td class="'+cls+'">'+(r.note?(r.n?'page shows '+r.ok+' of '+r.n+' listed':'total not found'):r.pct+'%')+'</td></tr>';});
+h+='</tbody></table><p class="mut">Anything under 95% means Manheim changed its markup. Update the SEL object at the top of the script.</p>';
+}else{
+h+=st.logs.slice().reverse().map(function(l){return '<div class="'+(l.l==='err'?'err':l.l==='warn'?'warn':'mut')+'">'+esc(l.t)+' '+esc(l.m)+'</div>';}).join('')||'<div class="mut">No log entries.</div>';
+}
+h+='</div>';
+}
+box.innerHTML=h;wire();
+}
+function wire(){
+var q=function(s){return box.querySelector(s);};
+q('#mah-c').onclick=function(e){e.stopPropagation();box.setAttribute('data-c',box.getAttribute('data-c')==='1'?'0':'1');render();};
+q('#mah-x').onclick=function(e){e.stopPropagation();box.style.display='none';};
+var hd=q('#mah-h');hd.onmousedown=function(e){if(e.target.tagName==='BUTTON')return;var r=box.getBoundingClientRect(),dx=e.clientX-r.left,dy=e.clientY-r.top;
+function mv(ev){box.style.left=Math.max(0,ev.clientX-dx)+'px';box.style.top=Math.max(0,ev.clientY-dy)+'px';box.style.right='auto';}
+function up(){document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up);}
+document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up);e.preventDefault();};
+if(box.getAttribute('data-c')==='1')return;
+box.querySelectorAll('[data-tab]').forEach(function(b){b.onclick=function(){st.tab=b.getAttribute('data-tab');render();};});
+q('#mah-rescan').onclick=function(){log('manual rescan');refresh();};
+q('#mah-all').onclick=loadAll;
+q('#mah-csv').onclick=exportCsv;q('#mah-mod').onclick=exportModels;
+
+box.querySelectorAll('[data-f]').forEach(function(i){i.onchange=function(){var k=i.getAttribute('data-f');st.f[k]=i.type==='checkbox'?(i.checked?1:0):(k==='minScore'||k==='maxKm')?(parseFloat(i.value)||0):i.value;render();};});
+box.querySelectorAll('[data-s]').forEach(function(i){i.onchange=function(){var k=i.getAttribute('data-s');st.set[k]=i.type==='checkbox'?(i.checked?1:0):(parseFloat(i.value)||0);lsSet('mah_set',st.set);render();};});
+var lc=box.querySelector('#mah-lc');
+if(lc)lc.onclick=async function(){var u=box.querySelector('#mah-curl').value.trim();st.set.compsUrl=u;lsSet('mah_set',st.set);
+try{var r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);var t=await r.text();st.compsText=t;lsSet('mah_comps',t);setComps(t);}
+catch(e){st.compsMsg='Load failed: '+e.message+'. Try pasting the CSV instead.';log(st.compsMsg,'err');}render();};
+var up=box.querySelector('#mah-up');
+if(up)up.onclick=function(){var t=box.querySelector('#mah-paste').value;if(!t.trim()){st.compsMsg='Nothing pasted';render();return;}st.compsText=t;lsSet('mah_comps',t);setComps(t);render();};
+box.querySelectorAll('[data-resale]').forEach(function(i){i.onchange=function(){var id=i.getAttribute('data-resale');var v=num(i.value);if(v>0)st.manual[id]=v;else delete st.manual[id];lsSet('mah_manual',st.manual);render();};});
+box.querySelectorAll('[data-rwc]').forEach(function(i){i.onchange=function(){var id=i.getAttribute('data-rwc');if(i.checked)st.rwcOk[id]=1;else delete st.rwcOk[id];lsSet('mah_rwc',st.rwcOk);render();};});
+box.querySelectorAll('th[data-k]').forEach(function(th){th.onclick=function(){var k=th.getAttribute('data-k');if(st.sortKey===k)st.sortDir*=-1;else{st.sortKey=k;st.sortDir=/^(score|margin|maxBid|resale|hammerEst)$/.test(k)?-1:1;}render();};});
+box.querySelectorAll('tr.r').forEach(function(tr){tr.onclick=function(e){if(e&&e.target&&e.target.tagName==='INPUT')return;var id=tr.getAttribute('data-id');var c=st.cars.filter(function(x){return x.itemId===id;})[0];
+if(c&&c.el&&document.contains(c.el)){c.el.scrollIntoView({behavior:'smooth',block:'center'});c.el.classList.add('mah-hl');setTimeout(function(){c.el.classList.remove('mah-hl');},2500);}else if(c&&c.url){window.open(c.url,'_blank');}};});
+}
+function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
+async function loadAll(){
+if(st.loading)return;st.loading=true;render();
+try{
+var links=[];var seen={};
+document.querySelectorAll(SEL.pages).forEach(function(a){var h=a.getAttribute('href');var label=a.textContent.trim();if(h&&/^\d+$/.test(label)&&!seen[h]){seen[h]=1;links.push(new URL(h,location.href).href);}});
+var cur=location.pathname+location.search;
+log('page links found: '+links.length);
+for(var i=0;i<links.length;i++){
+if(new URL(links[i]).pathname.replace(/[A-Z]$/,'')===location.pathname.replace(/[A-Z]$/,''))continue;
+log('fetching '+links[i]);
+var r=await fetch(links[i],{credentials:'same-origin'});
+if(!r.ok){log('HTTP '+r.status+' on '+links[i],'err');continue;}
+var doc=new DOMParser().parseFromString(await r.text(),'text/html');
+var got=scan(doc,true);log('page gave '+got.length+' cards');
+var have={};st.cars.forEach(function(c){have[c.itemId]=1;});
+got.forEach(function(c){if(!have[c.itemId]){c.el=null;st.cars.push(c);}});
+render();await sleep(1200);
+}
+st.health=health(scan(document,true));
+}catch(e){log('loadAll failed: '+e.message,'err');}
+st.loading=false;render();
+}
+function exportCsv(){
+var cols=['lot','itemId','year','make','model','variant','km','trans','txType','engine','fuel','body','colour','grade','state','location','bid','status','url','resale','hammerEst','maxBid','margin','conf','n'];
+var rows=[cols.join(',')];
+sorted().forEach(function(c){rows.push(cols.map(function(k){var v=c[k]==null?'':String(c[k]);return '"'+v.replace(/"/g,'""')+'"';}).join(','));});
+var blob=new Blob([rows.join('\n')],{type:'text/csv'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);
+a.download='manheim-'+(location.pathname.split('/')[3]||'auction')+'.csv';document.body.appendChild(a);a.click();a.remove();log('exported '+st.cars.length+' rows');
+}
+var timer=null,lastN=-1;
+var mo=new MutationObserver(function(muts){
+var rel=muts.some(function(m){return !box.contains(m.target);});if(!rel)return;
+clearTimeout(timer);timer=setTimeout(function(){var n=document.querySelectorAll(SEL.card).length;if(n!==lastN){lastN=n;log('DOM changed, '+n+' cards','warn');refresh();}},700);
+});
+mo.observe(document.body,{childList:true,subtree:true});
+window.__MAH={ver:VER,destroy:function(){mo.disconnect();document.querySelectorAll('.mah-badge').forEach(function(n){n.remove();});box.remove();styleEl.remove();},dump:function(){var a=st.cars.filter(function(c){return !c.lot&&c.raw;})[0],b=st.cars.filter(function(c){return c.lot&&!c.grade&&c.raw;})[0];var o='=== NO LOT ===\n'+(a?a.title+'\n'+a.raw:'none')+'\n\n=== NO GRADE ===\n'+(b?b.title+'\n'+b.raw:'none');var ta=document.createElement('textarea');ta.value=o;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();log('dump copied, '+o.length+' chars');return o.length;},toggle:function(){box.style.display=box.style.display==='none'?'flex':'none';},state:st,SEL:SEL,rescan:refresh};
+if(st.compsText)setComps(st.compsText);
+loadModels();
+log('loaded v'+VER+' on '+location.pathname);
+refresh();
+})();
