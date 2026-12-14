@@ -1,0 +1,4 @@
+make,model,year,km,price,type,date,source
+Toyota,Camry,2014,180000,0,retail,2026-12-01,EXAMPLE ROW: replace with real sale
+Toyota,Camry,2014,190000,0,hammer,2026-12-01,EXAMPLE ROW: replace with real sale
+Mazda,3,2016,170000,0,trade,2026-12-01,EXAMPLE ROW: replace with real sale
