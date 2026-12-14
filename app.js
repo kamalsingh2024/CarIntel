@@ -1,6 +1,6 @@
 (function(){
 var BASE=(document.currentScript&&document.currentScript.src)?document.currentScript.src.replace(/[^\/]*$/,''):'';
-var VER='0.3.0';
+var VER='0.3.1';
 if(window.__MAH){if(window.__MAH.ver===VER){window.__MAH.toggle();return;}try{if(window.__MAH.destroy)window.__MAH.destroy();}catch(e){}var ob=document.getElementById('mah');if(ob)ob.remove();var os=document.getElementById('mah-style');if(os)os.remove();window.__MAH=null;}
 var SEL={
 card:'li.vehicle-item',
@@ -140,8 +140,10 @@ c.entry=lookupModel(c);c.drive=c.entry?c.entry.drive:'';c.flags=flagsFor(c);c.sc
 }
 
 var DEFAULT_MODELS=[{"make": "BMW", "models": ["X3"], "yearFrom": 2011, "yearTo": 2017, "fuel": "Diesel", "engine": "2\\.0L", "drive": "Chain", "rel": null, "summary": "F25 xDrive20d (N47). The chain sits at the rear of the engine, so replacement is labour heavy.", "issues": ["Timing chain rattle on cold start is the warning sign", "Rear mounted chain makes repairs expensive", "Concerns centre on earlier N47 engines"], "cost": null, "src": ["https://www.carchecker.pro/reports/bmw_x3_f25_xdrive20d.html", "https://www.reddit.com/r/BMW/comments/1p8wrql/n47_timing_chain_issues/"]}, {"make": "Mazda", "models": ["3", "MAZDA3"], "yearFrom": 2013, "yearTo": 2018, "fuel": "Petrol", "engine": "2\\.[05]L", "drive": "Chain", "rel": null, "summary": "2.0 and 2.5 Skyactiv petrol. Timing chain, no belt.", "issues": ["Carbon build up on intake valves, often from 100,000 to 150,000 km", "Chain rattle on cold start that lasts too long suggests wear"], "cost": null, "src": ["https://www.carchecker.pro/reports/mazda_3_bm.html", "https://kicktyres.com/inspections/mazda/mazda3/skyactiv-g-2-0-2-5-timing-chain-rattle-on-cold-start"]}, {"make": "Hyundai", "models": ["Santa Fe"], "yearFrom": 2012, "yearTo": 2020, "fuel": "Diesel", "engine": "2\\.2L", "drive": "Chain", "rel": null, "summary": "2.2 CRDi R series diesel (D4HA or D4HB). Timing chain.", "issues": ["Chain and tensioner wear, with a rattle on cold start", "A skipped tooth can bend valves on this interference engine"], "cost": null, "src": ["https://enginezone.com.au/d4ha-d4hb-r-series-diesel-problems/"]}, {"make": "Kia", "models": ["Sorento"], "yearFrom": 2012, "yearTo": 2020, "fuel": "Diesel", "engine": "2\\.2L", "drive": "Chain", "rel": null, "summary": "2.2 CRDi R series diesel (D4HA or D4HB). Timing chain.", "issues": ["Chain and tensioner wear, with a rattle on cold start", "A skipped tooth can bend valves on this interference engine"], "cost": null, "src": ["https://enginezone.com.au/d4ha-d4hb-r-series-diesel-problems/"]}];
-st.models=DEFAULT_MODELS;st.f={q:'',make:'',minScore:0,maxKm:0,grade:'',bidOnly:0};
+st.models=DEFAULT_MODELS;st.hooks={badge:[]};st.f={q:'',make:'',minScore:0,maxKm:0,grade:'',bidOnly:0};
 var EURO=['bmw','audi','mercedesbenz','landrover','jaguar','volkswagen','mini','volvo','alfaromeo','peugeot','citroen','renault','skoda','porsche'];
+function loadPlugins(){if(!BASE)return;
+fetch(BASE+'data/plugins.json?'+Date.now()).then(function(r){if(!r.ok)throw new Error('none');return r.json();}).then(function(j){(j.plugins||[]).forEach(function(p){var s=document.createElement('script');s.src=BASE+p+'?'+Date.now();s.onerror=function(){log('plugin failed: '+p,'warn');};document.body.appendChild(s);log('plugin loaded: '+p);});}).catch(function(){});}
 function loadModels(){if(!BASE){log('no script URL, using built in models','warn');return;}
 fetch(BASE+'data/models.json?'+Date.now()).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();}).then(function(j){st.models=j.entries||j;log('models loaded: '+st.models.length+' entries');render();}).catch(function(e){log('models fetch failed ('+e.message+'), using built in','warn');});}
 function lookupModel(c){var mk=normS(c.make),md=normModel(c.make,c.model);
@@ -190,11 +192,17 @@ h+='<input data-f="maxKm" placeholder="Max km" value="'+(f.maxKm||'')+'" style="
 h+='<select data-f="grade">'+opt('','Any grade',f.grade)+opt('1-3','Grade 1 to 3',f.grade)+opt('U','Ungraded',f.grade)+'</select>';
 h+='<label><input type="checkbox" data-f="bidOnly"'+(f.bidOnly?' checked':'')+'> Has max bid</label><span class="mut">'+filtered().length+' of '+st.cars.length+' shown</span></div>';
 return h;}
+function rbUrl(c){
+if(!c.make||!c.model||!c.year)return '';
+var e=function(s){return encodeURIComponent(s);};
+return 'https://www.redbook.com.au/cars/results/?q=(And.(C.Make.'+e(c.make)+'._.Model.'+e(c.model)+'.)_.YearRange.range('+c.year+'..'+c.year+').)';}
 function badgeHtml(c){
 var h='<span class="mah-pill '+pillCls(c.score)+'">'+(c.score==null?'n/a':c.score)+'</span> ';
 if(c.resale>0){h+='<b>Max bid '+(c.maxBid>0?money(c.maxBid):'no bid')+'</b> | Resale '+money(c.resale)+(c.conf?' ('+esc(c.conf)+')':'');if(c.hammerEst>0)h+=' | Est hammer '+money(c.hammerEst)+' | Margin '+money(c.margin);}
 else h+='<b>No resale value yet.</b> Load comps or type a resale in the panel.';
 if(c.drive)h+=' | Timing: '+esc(c.drive);
+var rb=rbUrl(c);if(rb)h+=' | <a href="'+esc(rb)+'" target="_blank" rel="noopener">Redbook</a>';
+st.hooks.badge.forEach(function(fn){try{h+=fn(c)||'';}catch(e){log('plugin badge error: '+e.message,'err');}});
 if(c.flags.length){h+='<details><summary>Checks ('+c.flags.length+')</summary><ul style="margin:4px 0 0 16px;padding:0">'+c.flags.map(function(x){return '<li>'+esc(x.t)+'</li>';}).join('')+'</ul>';
 if(c.entry&&c.entry.src&&c.entry.src.length)h+='<div>Sources: '+c.entry.src.map(function(u,i){return '<a href="'+esc(u)+'" target="_blank" rel="noopener">'+(i+1)+'</a>';}).join(' ')+'</div>';h+='</details>';}
 return h;}
@@ -216,6 +224,7 @@ if(k==='maxBid')return '<td class="'+(c.maxBid>0?'ok':'err')+'"><b>'+(c.maxBid==
 if(k==='hammerEst')return '<td>'+money(v)+'</td>';
 if(k==='margin')return '<td class="'+(v==null?'':v>=st.set.targetFlat?'ok':v>0?'warn':'err')+'">'+money(v)+'</td>';
 if(k==='score')return '<td title="'+esc(c.flags.map(function(x){return x.t;}).join('; '))+'"><span class="mah-pill '+pillCls(v)+'">'+(v==null?'n/a':v)+'</span></td>';
+if(k==='rb'){var u=rbUrl(c);return '<td>'+(u?'<a href="'+esc(u)+'" target="_blank" rel="noopener" style="color:#7cc4ff">RB</a>':'')+'</td>';}
 if(k==='drive')return '<td title="'+esc(c.entry?c.entry.summary:'')+'">'+esc(v)+'</td>';
 if(k==='km'&&v!=null)v=v.toLocaleString('en-AU');
 return '<td title="'+esc(c.title)+'">'+esc(v)+'</td>';
@@ -252,7 +261,7 @@ var css='#mah{position:fixed;top:12px;right:12px;width:1020px;max-width:96vw;max
 '.mah-hl{outline:3px solid #3b82f6 !important;outline-offset:2px}';
 var styleEl=document.createElement('style');styleEl.id='mah-style';styleEl.textContent=css;document.head.appendChild(styleEl);
 var box=document.createElement('div');box.id='mah';document.body.appendChild(box);
-var COLS=[['lot','Lot'],['year','Year'],['make','Make'],['model','Model'],['variant','Variant'],['km','KM'],['txType','Tx'],['drive','Timing'],['grade','Gr'],['rwc','RWC'],['resale','Resale'],['hammerEst','Est hammer'],['maxBid','Max bid'],['margin','Margin'],['score','Score']];
+var COLS=[['lot','Lot'],['year','Year'],['make','Make'],['model','Model'],['variant','Variant'],['km','KM'],['txType','Tx'],['drive','Timing'],['grade','Gr'],['rwc','RWC'],['resale','Resale'],['hammerEst','Est hammer'],['maxBid','Max bid'],['margin','Margin'],['rb','RB'],['score','Score']];
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function sorted(){
 var k=st.sortKey,d=st.sortDir;
@@ -307,7 +316,7 @@ if(up)up.onclick=function(){var t=box.querySelector('#mah-paste').value;if(!t.tr
 box.querySelectorAll('[data-resale]').forEach(function(i){i.onchange=function(){var id=i.getAttribute('data-resale');var v=num(i.value);if(v>0)st.manual[id]=v;else delete st.manual[id];lsSet('mah_manual',st.manual);render();};});
 box.querySelectorAll('[data-rwc]').forEach(function(i){i.onchange=function(){var id=i.getAttribute('data-rwc');if(i.checked)st.rwcOk[id]=1;else delete st.rwcOk[id];lsSet('mah_rwc',st.rwcOk);render();};});
 box.querySelectorAll('th[data-k]').forEach(function(th){th.onclick=function(){var k=th.getAttribute('data-k');if(st.sortKey===k)st.sortDir*=-1;else{st.sortKey=k;st.sortDir=/^(score|margin|maxBid|resale|hammerEst)$/.test(k)?-1:1;}render();};});
-box.querySelectorAll('tr.r').forEach(function(tr){tr.onclick=function(e){if(e&&e.target&&e.target.tagName==='INPUT')return;var id=tr.getAttribute('data-id');var c=st.cars.filter(function(x){return x.itemId===id;})[0];
+box.querySelectorAll('tr.r').forEach(function(tr){tr.onclick=function(e){if(e&&e.target&&(e.target.tagName==='INPUT'||e.target.tagName==='A'))return;var id=tr.getAttribute('data-id');var c=st.cars.filter(function(x){return x.itemId===id;})[0];
 if(c&&c.el&&document.contains(c.el)){c.el.scrollIntoView({behavior:'smooth',block:'center'});c.el.classList.add('mah-hl');setTimeout(function(){c.el.classList.remove('mah-hl');},2500);}else if(c&&c.url){window.open(c.url,'_blank');}};});
 }
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
@@ -346,9 +355,9 @@ var rel=muts.some(function(m){return !box.contains(m.target);});if(!rel)return;
 clearTimeout(timer);timer=setTimeout(function(){var n=document.querySelectorAll(SEL.card).length;if(n!==lastN){lastN=n;log('DOM changed, '+n+' cards','warn');refresh();}},700);
 });
 mo.observe(document.body,{childList:true,subtree:true});
-window.__MAH={ver:VER,destroy:function(){mo.disconnect();document.querySelectorAll('.mah-badge').forEach(function(n){n.remove();});box.remove();styleEl.remove();},dump:function(){var a=st.cars.filter(function(c){return !c.lot&&c.raw;})[0],b=st.cars.filter(function(c){return c.lot&&!c.grade&&c.raw;})[0];var o='=== NO LOT ===\n'+(a?a.title+'\n'+a.raw:'none')+'\n\n=== NO GRADE ===\n'+(b?b.title+'\n'+b.raw:'none');var ta=document.createElement('textarea');ta.value=o;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();log('dump copied, '+o.length+' chars');return o.length;},toggle:function(){box.style.display=box.style.display==='none'?'flex':'none';},state:st,SEL:SEL,rescan:refresh};
+window.__MAH={ver:VER,hooks:st.hooks,destroy:function(){mo.disconnect();document.querySelectorAll('.mah-badge').forEach(function(n){n.remove();});box.remove();styleEl.remove();},dump:function(){var a=st.cars.filter(function(c){return !c.lot&&c.raw;})[0],b=st.cars.filter(function(c){return c.lot&&!c.grade&&c.raw;})[0];var o='=== NO LOT ===\n'+(a?a.title+'\n'+a.raw:'none')+'\n\n=== NO GRADE ===\n'+(b?b.title+'\n'+b.raw:'none');var ta=document.createElement('textarea');ta.value=o;document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove();log('dump copied, '+o.length+' chars');return o.length;},toggle:function(){box.style.display=box.style.display==='none'?'flex':'none';},state:st,SEL:SEL,rescan:refresh};
 if(st.compsText)setComps(st.compsText);
-loadModels();
+loadModels();loadPlugins();
 log('loaded v'+VER+' on '+location.pathname);
 refresh();
 })();
