@@ -1,9 +1,10 @@
 (function(){
 var BASE=(document.currentScript&&document.currentScript.src)?document.currentScript.src.replace(/[^\/]*$/,''):'';
-var VER='0.5.0';
+var VER='0.7.0';
+var PK=/(^|\.)pickles\.com\.au$/.test(location.hostname);
 if(window.__MAH){if(window.__MAH.ver===VER){window.__MAH.toggle();return;}try{if(window.__MAH.destroy)window.__MAH.destroy();}catch(e){}var ob=document.getElementById('mah');if(ob)ob.remove();var os=document.getElementById('mah-style');if(os)os.remove();window.__MAH=null;}
 var SEL={
-card:'li.vehicle-item',
+card:PK?'main[id^="ps-ccg-grid-card-main-"]':'li.vehicle-item',
 title:'.card-header h2.heading',
 locBox:'.location-container',
 loc:'.location-container .location',
@@ -44,7 +45,43 @@ r.model=model;r.variant=rest.slice(model.length).trim();return r;
 }
 function normFuel(f){if(/diesel/i.test(f))return 'Diesel';if(/hybrid/i.test(f))return 'Hybrid';if(/electric/i.test(f))return 'Electric';if(/lpg/i.test(f))return 'LPG';if(/petrol|ulp|unleaded/i.test(f))return 'Petrol';return f;}
 function transType(t){if(/cvt/i.test(t))return 'CVT';if(/dsg|dual|dua\b|dct|s-?tronic|semi/i.test(t))return 'Dual clutch/semi';if(/manual/i.test(t))return 'Manual';return 'Auto';}
+function kfPK(el,icon){var s=el.querySelector('[class*="'+icon+'"]');var p=s&&s.parentElement&&s.parentElement.querySelector('p');return p?p.textContent.replace(/\s+/g,' ').trim():'';}
+function parseCardPK(el){
+var c={};
+c.itemId=String(el.id||'').replace('ps-ccg-grid-card-main-','');
+var hs=el.querySelectorAll('[id^="ps-ct-title-wrapper-"] h2');
+c.title=hs[0]?txt(hs[0]):'';var sub=hs[1]?txt(hs[1]):'';
+var t=splitTitle(c.title);c.year=t.year;c.make=t.make;c.model=t.model;c.variant=sub||t.variant;
+var info=txt(el,'[id^="ps-ci-infowrapper-"] p');var lm=info.match(/Lot\s*([\w-]+)/i);c.lot=lm?lm[1]:'';
+var loc=txt(el,'[id^="ps-cu-location-wrapper-"] p');c.location=loc;var sm=loc.match(/,\s*([A-Za-z]{2,3})\s*$/);c.state=sm?sm[1].toUpperCase():'';
+c.grade='';
+var o=kfPK(el,'pds-icon-feat-odo');c.km=/km/i.test(o)?num(o):null;c.kmText=o;
+c.builtYear=num(kfPK(el,'pds-icon-feat-built'));c.seats=num(kfPK(el,'pds-icon-seats'));c.driveType=kfPK(el,'pds-icon-feat-drive-type');
+c.trans=kfPK(el,'pds-icon-feat-transmission');var eng=kfPK(el,'pds-icon-feat-cyl-engine');
+c.engine=eng.replace(/(\d+(?:\.\d+)?)\s*L\b/,function(m,n){return parseFloat(n).toFixed(1)+'L';});
+c.fuelRaw=eng;c.fuel=normFuel(eng);c.txType=transType(c.trans);c.body='';c.colour='';
+var pr=el.querySelector('[id^="ps-hid-price-"]');var pv=pr?num(pr.value):null;c.bid=pv>0?pv:null;c.bidText=pr?pr.value:'';
+c.status=txt(el,'[id^="ps-cst-selling-times-wrapper-"] time');
+var a=el.querySelector('a[id^="ps-ccg-product-card-link-"]');c.url=a?a.href:'';
+c.damage='';c.vin='';if(!c.lot){c.raw=el.outerHTML.replace(/<svg[\s\S]*?<\/svg>/g,'').replace(/<img[^>]*>/g,'').replace(/\s+/g,' ').slice(0,9000);}
+c.el=el;
+return c;
+}
+function parseCRPK(html){
+var doc=new DOMParser().parseFromString(String(html),'text/html');
+var cr={vin:'',plate:'',regoExp:'',serviceHistory:'',serviceLog:'',lastServiceDate:'',lastServiceKms:null,keys:null,damage:[],guide:{},tyres:{},found:0};
+doc.querySelectorAll('[class*="conditiontitle"]').forEach(function(t){
+var p=t.parentElement,x=p&&p.querySelector('[class*="conditioncontenttext"]'),s=p&&p.querySelector('[class*="conditioncontentstatus"]');
+var name=t.textContent.replace(/\s+/g,' ').trim(),d=x?x.textContent.replace(/\s+/g,' ').trim():'',a=s?s.textContent.replace(/\s+/g,' ').trim():'';
+cr.found++;
+if(/^service book/i.test(name)){cr.serviceHistory=d;return;}
+if(/^keys?\b/i.test(name)){if(/spare/i.test(d)&&/missing|no\b/i.test(d))cr.keys=1;else if(/no keys?|keys? missing|missing/i.test(d))cr.keys=0;return;}
+var act=/rr\s*&\s*p/i.test(a)?'Repair & Paint':/pdr/i.test(a)?'PDR':a;
+cr.damage.push({part:name.replace(/^\d+\.\s*/,''),damage:d,action:act});
+});
+return cr;}
 function parseCard(el){
+if(PK)return parseCardPK(el);
 var c={};
 var w=el.querySelector(SEL.watch);
 c.itemId=w?w.getAttribute('data-itemid'):'';
@@ -72,21 +109,21 @@ if(!quiet)log('scanned '+out.length+' cards');
 return out;
 }
 function health(cars){
-var keys=['title','lot','location','grade','km','trans','fuel','body','colour','engine','url','itemId'];
+var keys=PK?['title','lot','location','km','trans','fuel','engine','url','itemId']:['title','lot','location','grade','km','trans','fuel','body','colour','engine','url','itemId'];
 var res=[];var n=cars.length;
 keys.forEach(function(k){var ok=cars.filter(function(c){return c[k]!==''&&c[k]!==null&&c[k]!==undefined;}).length;res.push({k:k,ok:ok,n:n,pct:n?Math.round(ok*100/n):0});});
-var cnt=document.querySelectorAll(SEL.count);var tot=cnt.length?num(cnt[cnt.length-1].textContent):0;
+var tot=0;if(PK){var mm=document.body.innerText.match(/of\s+(\d+)\s+results/i);tot=mm?+mm[1]:0;}else{var cnt=document.querySelectorAll(SEL.count);tot=cnt.length?num(cnt[cnt.length-1].textContent):0;}
 st.total=tot||0;
 res.push({k:'cards on page vs listed total',ok:document.querySelectorAll(SEL.card).length,n:tot,pct:tot?100:0,note:true});
 return res;
 }
 
-var DEF={transport:0,recon:800,rwc:250,rego:0,transfer:47.5,targetFlat:2000,targetPct:0,dealerGst:0,kmBand:30000,yearBand:1,minComps:3,compsUrl:'',greenMin:65,amberMin:40,reconPct:60,supplyFit:120,unknownFix:300,tyreMin:3,tyreCost:150,useCR:1};
+var DEF={transport:0,recon:800,rwc:250,rego:0,transfer:47.5,targetFlat:2000,targetPct:0,dealerGst:0,kmBand:30000,yearBand:1,minComps:3,compsUrl:'',greenMin:65,amberMin:40,reconPct:60,supplyFit:120,unknownFix:300,tyreMin:3,tyreCost:150,useCR:1,useRB:1,rbPos:30};
 function lsGet(k,d){try{var v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}}
 function lsSet(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){log('storage failed: '+e.message,'warn');}}
 st.set=Object.assign({},DEF,lsGet('mah_set',{}));
 st.manual=lsGet('mah_manual',{});st.rwcOk=lsGet('mah_rwc',{});
-st.compsText=lsGet('mah_comps','');st.detail=lsGet('mah_detail',{});st.cr=lsGet('mah_cr',{});st.crLoading=false;st.crMsg='';st.detLoading=false;st.detMsg='';st.comps=[];st.compsMsg='';
+st.compsText=lsGet('mah_comps','');st.detail=lsGet('mah_detail',{});st.cr=lsGet('mah_cr',{});st.rb=lsGet('mah_rb',[]);st.rbMsg='';st.rbq=lsGet('mah_rbq',{});st.rbLoading=false;st.crLoading=false;st.crMsg='';st.detLoading=false;st.detMsg='';st.comps=[];st.compsMsg='';
 function buyerFee(h){var f=h<=2000?525:650+h*0.018;return st.set.dealerGst?f*10/11:f;}
 function duty(h){var r=h<=80809?8.4:h<=100000?10.4:h<=150000?14:18;return Math.ceil(h/200)*r;}
 function totalCost(h,fixed){return h+buyerFee(h)+duty(h)+fixed;}
@@ -132,6 +169,8 @@ var by={retail:[],trade:[],hammer:[]};m.forEach(function(x){if(by[x.type])by[x.t
 c.retail=median(by.retail);c.trade=median(by.trade);c.hammerEst=median(by.hammer);c.n=m.length;
 c.conf=!m.length?'':(m.length>=5&&!wide)?'high':(m.length>=3)?'med':'low';
 c.resale=man>0?man:c.retail;if(man>0)c.conf='manual';
+c.rbm=rbMatch(c);c.rbRange=c.rbm?(Math.round(c.rbm.lo/100)/10+'k-'+Math.round(c.rbm.hi/100)/10+'k'):'';
+if(!(c.resale>0)&&c.rbm&&S.useRB){c.resale=Math.round((c.rbm.lo+(c.rbm.hi-c.rbm.lo)*S.rbPos/100)/50)*50;c.conf='rb';}
 var rwcCost=st.rwcOk[c.itemId]?0:S.rwc;
 var d=st.detail[c.itemId];c.det=d||null;c.vin=d?d.vin:'';c.regoExp=d?d.regoExp:'';c.regoMonths=d?monthsLeft(d.regoExp):null;c.wovrRaw=d?d.wovr:'';c.wovrS=d?(/no wovr/i.test(d.wovr)?'Clear':(d.wovr?'RECORD':'')):'';
 var cr=st.cr[c.itemId];c.cr=cr||null;c.svc=cr?(cr.serviceHistory||''):'';
@@ -226,6 +265,7 @@ else h+='<b>No resale value yet.</b> Load comps or type a resale in the panel.';
 if(c.drive)h+=' | Timing: '+esc(c.drive);
 var rb=rbUrl(c,1),rb2=rbUrl(c,0);if(rb)h+=' | <a href="'+esc(rb)+'" target="_blank" rel="noopener" title="Badge guess: '+esc(badgeGuess(c))+'">Redbook ('+esc(badgeGuess(c))+')</a>';if(rb2)h+=' <a href="'+esc(rb2)+'" target="_blank" rel="noopener">all badges</a>';
 if(c.det)h+=' | Rego '+esc(c.det.regoExp||'?')+(c.regoMonths!=null?' ('+Math.round(c.regoMonths)+' mo)':'')+' | WOVR '+esc(c.wovrS==='Clear'?'clear':(c.wovrRaw||'?'))+' | VIN '+esc(c.vin);
+if(c.rbm)h+=' | Redbook '+esc(c.rbRange)+' ('+esc(c.rbm.title)+')';
 if(c.cr){h+=' | Recon est '+money(c.reconEst)+' ('+(c.cr.damage||[]).length+' items)';if(c.cr.serviceHistory)h+=' | Service: '+esc(c.cr.serviceHistory)+(c.cr.lastServiceDate?' (last '+esc(c.cr.lastServiceDate)+')':'');if(c.cr.keys!=null)h+=' | Keys '+c.cr.keys;}
 st.hooks.badge.forEach(function(fn){try{h+=fn(c)||'';}catch(e){log('plugin badge error: '+e.message,'err');}});
 if(c.flags.length){h+='<details><summary>Checks ('+c.flags.length+')</summary><ul style="margin:4px 0 0 16px;padding:0">'+c.flags.map(function(x){return '<li>'+esc(x.t)+'</li>';}).join('')+'</ul>';
@@ -247,6 +287,52 @@ return {vin:g(/VIN\s*:?\s*([A-HJ-NPR-Z0-9]{17})\b/i),plate:g(/Registration\s*:?\
 function monthsLeft(s){s=String(s||'');var f=s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);var end;
 if(f)end=new Date(+f[3],+f[2]-1,+f[1],23,59,59);else{var m=s.match(/(\d{1,2})\/(\d{2,4})/);if(!m)return null;var y=+m[2];if(y<100)y+=2000;end=new Date(y,+m[1],0,23,59,59);}
 return (end-new Date())/(30.44*864e5);}
+
+
+function parseRB(text){
+text=String(text).replace(/\[([^\]]*)\]\([^)]*\)/g,'$1');
+var L=text.split(/\n/).map(function(s){return s.replace(/\s+/g,' ').trim();}).filter(Boolean),out=[];
+for(var i=0;i<L.length;i++){var m=L[i].match(/^(\d{4}) ([A-Za-z].+)$/);if(!m)continue;
+var rng=null,j;for(j=i+1;j<Math.min(L.length,i+5);j++){var r=L[j].match(/^\$([\d,]+)\s*-\s*\$([\d,]+)$/);if(r){rng=[num(r[1]),num(r[2])];break;}}
+if(!rng)continue;
+var bl=[];for(var q=j+1;q<Math.min(L.length,j+9)&&!/^\d{4} [A-Za-z]/.test(L[q]);q++)bl.push(L[q]);var blk=bl.join(' | ');
+var bm=blk.match(/(Sedan|Hatch|Wagon|SUV|Coupe|Convertible|Ute|Van|Cab Chassis)/i);var em=blk.match(/(\d\.\d)L/);
+out.push({year:+m[1],title:m[2],lo:rng[0],hi:rng[1],body:bm?bm[1].toLowerCase():'',trans:/manual/i.test(blk)?'Manual':/auto|cvt|constantly|dual|dct|dsg|sequential|semi/i.test(blk)?'Auto':'',engine:em?em[1]:'',fuel:/diesel/i.test(blk)?'Diesel':/petrol/i.test(blk)?'Petrol':/hybrid/i.test(blk)?'Hybrid':'',ts:Date.now()});}
+return out;}
+function rbMatch(c){
+if(!st.rb||!st.rb.length||!c.year)return null;
+var mk=normS(c.make),md=normModel(c.make,c.model),best=[],bs=0;
+st.rb.forEach(function(e){if(e.year!==c.year)return;
+var t=e.title.toLowerCase().replace(/[^a-z0-9 ]/g,' '),tt=t.replace(/ /g,'');
+if(tt.indexOf(mk)!==0||(md&&tt.indexOf(md)<0))return;
+var s=1;
+String(c.variant||'').toLowerCase().split(/\s+/).forEach(function(w){if(w.length>=3&&t.indexOf(w)>-1)s+=2;});
+if(e.trans&&c.txType){if((e.trans==='Manual')===(c.txType==='Manual'))s+=3;else s-=4;}
+var cb=String(c.body||'').toLowerCase();if(e.body&&cb){if(cb.indexOf(e.body)>-1)s+=2;else if(/sedan|hatch|wagon|suv|coupe|ute|van/.test(cb))s-=3;}
+if(e.fuel&&c.fuel){if(e.fuel===c.fuel)s+=2;else s-=4;}
+if(e.engine&&String(c.engine).indexOf(e.engine)>-1)s+=1;
+if(s>bs){bs=s;best=[e];}else if(s===bs)best.push(e);});
+if(!best.length||bs<1)return null;
+var lo=0,hi=0;best.forEach(function(e){lo+=e.lo;hi+=e.hi;});
+return {lo:Math.round(lo/best.length),hi:Math.round(hi/best.length),n:best.length,title:best[0].title,score:bs};}
+function addRBList(list){var added=0;list.forEach(function(e){var dup=st.rb.some(function(x){return x.title===e.title&&x.year===e.year&&x.body===e.body&&x.lo===e.lo&&x.hi===e.hi;});if(!dup){st.rb.push(e);added++;}});lsSet('mah_rb',st.rb);return added;}
+async function fetchRedbook(){
+if(st.rbLoading)return;
+var p=await bridge({type:'ping'},1500);
+if(!p.ok){st.rbMsg='Bridge extension not found. Install it, reload the page, then try again.';log(st.rbMsg,'err');render();return;}
+var seen={},list=[];
+filtered().forEach(function(c){if(!c.make||!c.model||!c.year)return;var k=normS(c.make)+'|'+normModel(c.make,c.model)+'|'+c.year;var q=st.rbq[k];if(seen[k]||(q&&Date.now()-q<6048e5))return;seen[k]=1;list.push({k:k,c:c});});
+if(!list.length){st.rbMsg='Redbook already fetched for the cars shown';log(st.rbMsg);render();return;}
+st.rbLoading=true;var done=0,bad=0,added=0;log('fetching Redbook for '+list.length+' models');
+for(var i=0;i<list.length;i++){var it=list[i];
+try{var r=await bridge({type:'fetchRB',url:rbUrl(it.c,0)},70000);
+if(!r.ok||!r.text)throw new Error(r.error||'no text');
+var got=parseRB(r.text);
+if(!got.length){bad++;log('no prices read for '+it.c.title,'warn');if(bad>=3){log('stopping: Redbook pages are not parsing','err');break;}}
+else{bad=0;added+=addRBList(got);st.rbq[it.k]=Date.now();lsSet('mah_rbq',st.rbq);}
+}catch(e){log('Redbook failed for '+it.c.title+': '+e.message,'err');}
+done++;st.rbMsg='Redbook '+done+'/'+list.length;render();await sleep(1500);}
+st.rbLoading=false;st.rbMsg='Redbook done: '+done+' looked up, '+added+' entries added (book now '+st.rb.length+')';log(st.rbMsg);render();}
 
 function htmlToLines(html){
 html=String(html).replace(/<(script|style)[\s\S]*?<\/\1>/gi,'').replace(/<br\s*\/?>/gi,'\n').replace(/<\/(tr|div|p|li|h[1-6]|td|th|dt|dd|table|section)>/gi,'$&\n');
@@ -287,10 +373,10 @@ var list=filtered().filter(function(c){var d=st.cr[c.itemId];return c.itemId&&!(
 if(!list.length){st.crMsg='Reports already cached for the cars shown';log(st.crMsg);render();return;}
 st.crLoading=true;var done=0,bad=0;log('fetching '+list.length+' condition reports');
 for(var i=0;i<list.length;i++){var c=list[i];
-try{var r=await bridge({type:'fetchCR',itemId:c.itemId},20000);
+try{var r=await bridge(PK?{type:'fetchPickles',url:c.url.split('?')[0]+'?tab=conditions'}:{type:'fetchCR',itemId:c.itemId},20000);
 if(!r.ok||!r.html)throw new Error(r.error||('HTTP '+r.status));
-var cr=parseCR(htmlToLines(r.html));
-if(!cr.vin&&!cr.damage.length&&!cr.regoExp){bad++;log('could not read report for lot '+c.lot+' (layout changed or login needed)','warn');if(bad>=3){log('stopping: reports are not parsing','err');break;}}
+var cr=PK?parseCRPK(r.html):parseCR(htmlToLines(r.html));
+if(PK?!cr.found:(!cr.vin&&!cr.damage.length&&!cr.regoExp)){bad++;log('could not read report for lot '+c.lot+' (layout changed or login needed)','warn');if(bad>=3){log('stopping: reports are not parsing','err');break;}}
 else{cr.ts=Date.now();st.cr[c.itemId]=cr;lsSet('mah_cr',st.cr);}
 }catch(e){log('report failed for lot '+c.lot+': '+e.message,'err');}
 done++;st.crMsg='Reports '+done+'/'+list.length;render();await sleep(1300);}
@@ -304,6 +390,7 @@ cr.ts=Date.now();st.cr[car.itemId]=cr;lsSet('mah_cr',st.cr);st.crMsg='Report sav
 
 async function fetchDetails(){
 if(st.detLoading)return;
+if(PK){log('Fetch details is Manheim only. Pickles rego and VIN are not on the card.','warn');return;}
 var list=filtered().filter(function(c){var d=st.detail[c.itemId];return c.url&&!(d&&Date.now()-d.ts<864e5);});
 if(!list.length){log('details already cached for the cars shown');return;}
 st.detLoading=true;var done=0,bad=0;log('fetching details for '+list.length+' cars');
@@ -331,6 +418,7 @@ if(k==='maxBid')return '<td class="'+(c.maxBid>0?'ok':'err')+'"><b>'+(c.maxBid==
 if(k==='hammerEst')return '<td>'+money(v)+'</td>';
 if(k==='margin')return '<td class="'+(v==null?'':v>=st.set.targetFlat?'ok':v>0?'warn':'err')+'">'+money(v)+'</td>';
 if(k==='score')return '<td title="'+esc(c.flags.map(function(x){return x.t;}).join('; '))+'"><span class="mah-pill '+pillCls(v)+'">'+(v==null?'n/a':v)+'</span></td>';
+if(k==='rbRange')return '<td title="'+esc(c.rbm?c.rbm.title+(c.rbm.n>1?' (average of '+c.rbm.n+' variants)':''):'')+'">'+esc(v||'')+'</td>';
 if(k==='reconEst')return '<td title="Condition report estimate">'+money(v)+'</td>';
 if(k==='svc')return '<td>'+esc(v||'')+'</td>';
 if(k==='regoExp'){var cl=c.regoMonths==null?'':c.regoMonths<=0?'err':c.regoMonths<2?'warn':'ok';return '<td class="'+cl+'" title="Plate '+esc(c.det?c.det.plate:'')+'">'+esc(v||'')+'</td>';}
@@ -342,15 +430,16 @@ return '<td title="'+esc(c.title)+'">'+esc(v)+'</td>';
 }
 function settingsHtml(){
 var S=st.set;
-var F=[['transport','Transport per car ($, 0 if you collect)'],['recon','Reconditioning default ($)'],['rwc','Roadworthy cost if car has none ($)'],['rego','Registration top up ($)'],['transfer','VicRoads transfer fee ($)'],['targetFlat','Target profit, flat ($)'],['targetPct','Target profit, % of resale'],['kmBand','Comps km band (+/-)'],['yearBand','Comps year band (+/-)'],['minComps','Min comps before widening'],['greenMin','Green badge from score'],['amberMin','Amber badge from score'],['reconPct','Recon: % of report estimate you will spend'],['supplyFit','Recon: supply and fit item ($)'],['unknownFix','Recon: other repair item ($)'],['tyreMin','Tyre minimum tread (mm)'],['tyreCost','Cost per tyre ($)']];
+var F=[['transport','Transport per car ($, 0 if you collect)'],['recon','Reconditioning default ($)'],['rwc','Roadworthy cost if car has none ($)'],['rego','Registration top up ($)'],['transfer','VicRoads transfer fee ($)'],['targetFlat','Target profit, flat ($)'],['targetPct','Target profit, % of resale'],['kmBand','Comps km band (+/-)'],['yearBand','Comps year band (+/-)'],['minComps','Min comps before widening'],['greenMin','Green badge from score'],['amberMin','Amber badge from score'],['reconPct','Recon: % of report estimate you will spend'],['supplyFit','Recon: supply and fit item ($)'],['unknownFix','Recon: other repair item ($)'],['tyreMin','Tyre minimum tread (mm)'],['tyreCost','Cost per tyre ($)'],['rbPos','Redbook price position in range (%)']];
 var h='<table><tbody>';
 F.forEach(function(f){h+='<tr><td>'+f[1]+'</td><td><input data-s="'+f[0]+'" value="'+esc(S[f[0]])+'" style="width:110px"></td></tr>';});
-h+='<tr><td>Dealer (claim GST credit on buyer fee)</td><td><input type="checkbox" data-s="dealerGst"'+(S.dealerGst?' checked':'')+'></td></tr><tr><td>Use condition report recon estimate when available</td><td><input type="checkbox" data-s="useCR"'+(S.useCR?' checked':'')+'></td></tr></tbody></table>';
+h+='<tr><td>Dealer (claim GST credit on buyer fee)</td><td><input type="checkbox" data-s="dealerGst"'+(S.dealerGst?' checked':'')+'></td></tr><tr><td>Use condition report recon estimate when available</td><td><input type="checkbox" data-s="useCR"'+(S.useCR?' checked':'')+'></td></tr><tr><td>Use Redbook price book when there are no comps</td><td><input type="checkbox" data-s="useRB"'+(S.useRB?' checked':'')+'></td></tr></tbody></table>';
 h+='<p class="mut">Buyer fee: $525 up to $2,000, then $650 + 1.8%. Duty: $8.40 per $200 (rounded up) to $80,809, higher bands above, charged on the hammer price. Transfer fee default is $47.50.</p>';
 h+='<p><b>Comparable sales CSV</b> <span class="mut">(columns: make, model, year, km, price, type = retail / trade / hammer, date)</span></p>';
 h+='<p><input id="mah-curl" placeholder="Published Google Sheet CSV URL" value="'+esc(S.compsUrl)+'" style="width:70%"> <button id="mah-lc">Load URL</button></p>';
 h+='<p><textarea id="mah-paste" rows="4" style="width:96%" placeholder="Or paste CSV text here"></textarea><br><button id="mah-up">Use pasted CSV</button> <span class="'+(st.comps.length?'ok':'warn')+'">'+esc(st.compsMsg||'No comps loaded')+'</span></p>';
 h+='<p><b>Condition reports</b> <span class="mut">(use Fetch reports with the bridge extension, or paste one here)</span></p><p><input id="mah-crlot" placeholder="Lot" style="width:70px"> <button id="mah-crp">Use pasted report</button> <span class="mut">'+esc(st.crMsg)+'</span><br><textarea id="mah-crt" rows="4" style="width:96%" placeholder="Paste a condition report as text"></textarea></p>';
+h+='<p><b>Redbook price book</b> <span class="mut">'+esc(st.rbMsg||(st.rb.length+' entries'))+'</span></p><p><button id="mah-rbc">Clear book</button> <span class="mut">Use Fetch Redbook in the top bar. It opens a small Redbook window for each model and year, reads the prices, then closes it.</span></p>';
 return h;
 }
 
@@ -373,7 +462,7 @@ var css='#mah{position:fixed;top:12px;right:12px;width:1320px;max-width:96vw;max
 '.mah-hl{outline:3px solid #3b82f6 !important;outline-offset:2px}';
 var styleEl=document.createElement('style');styleEl.id='mah-style';styleEl.textContent=css;document.head.appendChild(styleEl);
 var box=document.createElement('div');box.id='mah';document.body.appendChild(box);
-var COLS=[['lot','Lot'],['year','Year'],['make','Make'],['model','Model'],['variant','Variant'],['km','KM'],['txType','Tx'],['drive','Timing'],['grade','Gr'],['rwc','RWC'],['resale','Resale'],['hammerEst','Est hammer'],['maxBid','Max bid'],['margin','Margin'],['reconEst','Recon'],['svc','Svc'],['regoExp','Rego exp'],['wovrS','WOVR'],['rb','RB'],['score','Score']];
+var COLS=[['lot','Lot'],['year','Year'],['make','Make'],['model','Model'],['variant','Variant'],['km','KM'],['txType','Tx'],['drive','Timing'],['grade','Gr'],['rwc','RWC'],['rbRange','RB range'],['resale','Resale'],['hammerEst','Est hammer'],['maxBid','Max bid'],['margin','Margin'],['reconEst','Recon'],['svc','Svc'],['regoExp','Rego exp'],['wovrS','WOVR'],['rb','RB'],['score','Score']];
 function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
 function sorted(){
 var k=st.sortKey,d=st.sortDir;
@@ -387,7 +476,7 @@ var h='<div class="h" id="mah-h"><b>Auction Intel v'+VER+' <span class="mut">('+
 if(!collapsed){
 h+='<div class="tabs">';
 [['cars','Cars'],['settings','Settings'],['health','Selector health'],['log','Debug log']].forEach(function(t){h+='<button data-tab="'+t[0]+'" class="'+(st.tab===t[0]?'on':'')+'">'+t[1]+'</button>';});
-h+='<span class="sp"></span><button id="mah-rescan">Rescan</button><button id="mah-all">'+(st.loading?'Loading...':'Load all pages')+'</button><button id="mah-det">'+(st.detLoading?(st.detMsg||'Fetching...'):'Fetch details')+'</button><button id="mah-cr">'+(st.crLoading?(st.crMsg||'Fetching...'):'Fetch reports')+'</button><button id="mah-mod">Export models</button><button id="mah-csv">CSV</button></div><div class="body">';
+h+='<span class="sp"></span><button id="mah-rescan">Rescan</button><button id="mah-all">'+(st.loading?'Loading...':'Load all pages')+'</button><button id="mah-det">'+(st.detLoading?(st.detMsg||'Fetching...'):'Fetch details')+'</button><button id="mah-cr">'+(st.crLoading?(st.crMsg||'Fetching...'):'Fetch reports')+'</button><button id="mah-rbf">'+(st.rbLoading?(st.rbMsg||'Fetching...'):'Fetch Redbook')+'</button><button id="mah-mod">Export models</button><button id="mah-csv">CSV</button></div><div class="body">';
 if(st.tab==='cars'){h+=filterHtml();
 h+='<table><thead><tr>';COLS.forEach(function(c){h+='<th data-k="'+c[0]+'">'+c[1]+(st.sortKey===c[0]?(st.sortDir>0?' ▲':' ▼'):'')+'</th>';});h+='</tr></thead><tbody>';
 sorted().forEach(function(c){h+='<tr class="r" data-id="'+esc(c.itemId)+'">';COLS.forEach(function(k){h+=cellHtml(c,k[0]);});h+='</tr>';});
@@ -415,9 +504,10 @@ if(box.getAttribute('data-c')==='1')return;
 box.querySelectorAll('[data-tab]').forEach(function(b){b.onclick=function(){st.tab=b.getAttribute('data-tab');render();};});
 q('#mah-rescan').onclick=function(){log('manual rescan');refresh();};
 q('#mah-all').onclick=loadAll;
-q('#mah-csv').onclick=exportCsv;q('#mah-mod').onclick=exportModels;q('#mah-det').onclick=fetchDetails;q('#mah-cr').onclick=fetchReports;
+q('#mah-csv').onclick=exportCsv;q('#mah-mod').onclick=exportModels;q('#mah-det').onclick=fetchDetails;q('#mah-cr').onclick=fetchReports;q('#mah-rbf').onclick=fetchRedbook;
 
 var pb=box.querySelector('#mah-crp');if(pb)pb.onclick=addPastedCR;
+var rc=box.querySelector('#mah-rbc');if(rc)rc.onclick=function(){st.rb=[];st.rbq={};lsSet('mah_rb',st.rb);lsSet('mah_rbq',st.rbq);st.rbMsg='Price book cleared';render();};
 box.querySelectorAll('[data-f]').forEach(function(i){i.onchange=function(){var k=i.getAttribute('data-f');st.f[k]=i.type==='checkbox'?(i.checked?1:0):(k==='minScore'||k==='maxKm')?(parseFloat(i.value)||0):i.value;render();};});
 box.querySelectorAll('[data-s]').forEach(function(i){i.onchange=function(){var k=i.getAttribute('data-s');st.set[k]=i.type==='checkbox'?(i.checked?1:0):(parseFloat(i.value)||0);lsSet('mah_set',st.set);render();};});
 var lc=box.querySelector('#mah-lc');
@@ -437,11 +527,12 @@ async function loadAll(){
 if(st.loading)return;st.loading=true;render();
 try{
 var links=[];var seen={};
-document.querySelectorAll(SEL.pages).forEach(function(a){var h=a.getAttribute('href');var label=a.textContent.trim();if(h&&/^\d+$/.test(label)&&!seen[h]){seen[h]=1;links.push(new URL(h,location.href).href);}});
+if(PK){var tp=st.total||0,per=Math.max(30,document.querySelectorAll(SEL.card).length),u0=new URL(location.href),cp=parseInt(u0.searchParams.get('page')||'1',10);u0.searchParams.delete('scrollPosition');for(var p=1;p<=Math.ceil(tp/per);p++){if(p===cp)continue;u0.searchParams.set('page',p);links.push(u0.href);}}
+else document.querySelectorAll(SEL.pages).forEach(function(a){var h=a.getAttribute('href');var label=a.textContent.trim();if(h&&/^\d+$/.test(label)&&!seen[h]){seen[h]=1;links.push(new URL(h,location.href).href);}});
 var cur=location.pathname+location.search;
 log('page links found: '+links.length);
 for(var i=0;i<links.length;i++){
-if(new URL(links[i]).pathname.replace(/[A-Z]$/,'')===location.pathname.replace(/[A-Z]$/,''))continue;
+if(!PK&&new URL(links[i]).pathname.replace(/[A-Z]$/,'')===location.pathname.replace(/[A-Z]$/,''))continue;
 log('fetching '+links[i]);
 var r=await fetch(links[i],{credentials:'same-origin'});
 if(!r.ok){log('HTTP '+r.status+' on '+links[i],'err');continue;}
@@ -456,11 +547,11 @@ st.health=health(scan(document,true));
 st.loading=false;render();
 }
 function exportCsv(){
-var cols=['lot','itemId','year','make','model','variant','km','trans','txType','engine','fuel','body','colour','grade','state','location','bid','status','url','vin','regoExp','reconEst','svc','wovrS','resale','hammerEst','maxBid','margin','conf','n'];
+var cols=['lot','itemId','year','make','model','variant','km','trans','txType','engine','fuel','body','colour','grade','state','location','bid','status','url','vin','rbRange','regoExp','reconEst','svc','wovrS','resale','hammerEst','maxBid','margin','conf','n'];
 var rows=[cols.join(',')];
 sorted().forEach(function(c){rows.push(cols.map(function(k){var v=c[k]==null?'':String(c[k]);return '"'+v.replace(/"/g,'""')+'"';}).join(','));});
 var blob=new Blob([rows.join('\n')],{type:'text/csv'});var a=document.createElement('a');a.href=URL.createObjectURL(blob);
-a.download='manheim-'+(location.pathname.split('/')[3]||'auction')+'.csv';document.body.appendChild(a);a.click();a.remove();log('exported '+st.cars.length+' rows');
+a.download=(PK?'pickles-':'manheim-')+(PK?(location.pathname.split('/').filter(Boolean).pop()||'auction'):(location.pathname.split('/')[3]||'auction'))+'.csv';document.body.appendChild(a);a.click();a.remove();log('exported '+st.cars.length+' rows');
 }
 var timer=null,lastN=-1;
 var mo=new MutationObserver(function(muts){
